@@ -1,0 +1,82 @@
+# gufo — AMD Ryzen AI Max+ 395 / Radeon 8060S (gfx1151) / Ubuntu
+#
+# gufo is NOT llama.cpp:
+#   - no Vulkan backend, no GGML_*/LLAMA_* CMake options
+#   - the only GPU backend is ROCm/HIP, auto-targeted at gfx1151
+#   - binary is "gufo", not "llama-server":  gufo serve llm --model <gguf>
+#
+# Build = the "release" CMake preset (HIP gfx1151, RelWithDebInfo)
+#         -> build/release/gufo
+#
+# Two toolchain fixes for this machine, applied via CMAKE_EXE_LINKER_FLAGS:
+#   1. libstdc++ skew: the HIP objects are compiled against the system's newest
+#      C++ headers (GLIBCXX_3.4.35), but CMake links the CXX compiler's own
+#      libstdc++ (here g++-15 -> 3.4.34), which lacks the C++20 stop_token
+#      internals -> "undefined symbol __notify_impl" at link. Fix: search the
+#      gcc dir with the newest libstdc++ first at link time (-L ...).
+#   2. ROCm runtime path: libhipblas / librocblas / libhipblaslt are not in
+#      ld.so.conf, so the binary needs an rpath to the ROCm lib dirs.
+
+JOBS  ?= $(shell nproc)
+MODEL ?= $(HOME)/models/model.gguf
+PORT  ?= 8888
+
+# (1) gcc dir whose libstdc++.so carries the highest GLIBCXX version.
+STD_CXX_LIBDIR ?= $(shell for d in /usr/lib/gcc/x86_64-linux-gnu/*/; do f=$${d}libstdc++.so; [ -e $$f ] || continue; v=$$(nm -D --defined-only $$f 2>/dev/null | grep -oE 'GLIBCXX_[0-9.]+' | sort -V | tail -1); [ -n "$$v" ] && printf '%s %s\n' "$$v" "$${d%/}"; done | sort -V | tail -1 | awk '{print $$2}')
+# (2) ROCm lib dirs, colon-joined, no trailing colon.
+ROCM_LIBDIRS ?= $(shell ls -d /opt/rocm/lib /opt/rocm/core-*/lib 2>/dev/null | paste -sd:)
+
+GUFO_LINK_FLAGS :=
+ifneq ($(STD_CXX_LIBDIR),)
+GUFO_LINK_FLAGS += -L$(STD_CXX_LIBDIR)
+endif
+ifneq ($(ROCM_LIBDIRS),)
+GUFO_LINK_FLAGS += -Wl,-rpath,$(ROCM_LIBDIRS)
+endif
+
+.PHONY: help build rocm vulkan diagnose serve test clean rebuild showflags
+
+help:
+	@echo "make build      release build -> build/release/gufo  (ROCm/HIP gfx1151)"
+	@echo "make rocm       same as build (gufo's only GPU backend is ROCm/HIP)"
+	@echo "make vulkan     NOT supported by gufo -- use make build"
+	@echo "make diagnose   build + gufo diagnose"
+	@echo "make serve      run server   (MODEL=/path/model.gguf PORT=8888)"
+	@echo "make test       gfx1151 test build + fast ctest"
+	@echo "make clean      remove all build dirs"
+	@echo "make rebuild    clean + build"
+
+build:
+	cmake --preset release -DCMAKE_EXE_LINKER_FLAGS="$(GUFO_LINK_FLAGS)"
+	cmake --build --preset release --parallel $(JOBS)
+
+# gufo's release build IS the ROCm/HIP build; alias so 'make rocm' works.
+rocm: build
+
+# gufo has no Vulkan backend. Fail loudly with a pointer instead of a
+# cryptic "No rule to make target 'vulkan'".
+vulkan:
+	@echo "error: gufo has no Vulkan backend. Use 'make build' (ROCm/HIP gfx1151)."
+	@exit 1
+
+diagnose: build
+	./build/release/gufo diagnose
+
+serve: build
+	./build/release/gufo serve llm --model $(MODEL) --host 0.0.0.0 --port $(PORT)
+
+test:
+	cmake --preset gpu-test -DCMAKE_EXE_LINKER_FLAGS="$(GUFO_LINK_FLAGS)"
+	cmake --build --preset gpu-test --parallel $(JOBS)
+	ctest --preset gpu-fast
+
+# Debug aid: show the resolved toolchain-fix flags without building.
+showflags:
+	@echo "STD_CXX_LIBDIR=$(STD_CXX_LIBDIR)"
+	@echo "ROCM_LIBDIRS=$(ROCM_LIBDIRS)"
+	@echo "GUFO_LINK_FLAGS=$(GUFO_LINK_FLAGS)"
+
+clean:
+	rm -rf build build-rocm build-rocm10 build-vulkan
+
+rebuild: clean build

@@ -1,0 +1,105 @@
+# =============================================================================
+# Makefile-UD
+# Unsloth Dynamic llama.cpp build for AMD Ryzen AI Max+ 395 / Radeon 8060S
+# target gfx1151. Build ROCm 10.2 and Vulkan llama-server.
+#
+# Usage: make ud, make ud-rocm10, make ud-vulkan, make ud-both
+# =============================================================================
+
+SHELL := /bin/bash
+
+BUILD_TYPE ?= Release
+JOBS       ?= $(shell nproc)
+GPU_TARGETS ?= gfx1151
+ROCM10_PATH ?= /opt/rocm/core-10.2
+
+UD_ROCM10_BUILD := build-ud-rocm10
+UD_VULKAN_BUILD := build-ud-vulkan
+
+COMMON_FLAGS := \
+	-DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
+	-DGGML_NATIVE=ON \
+	-DGGML_BUILD_TESTS=OFF \
+	-DLLAMA_BUILD_TESTS=OFF \
+	-DLLAMA_BUILD_EXAMPLES=OFF \
+	-DLLAMA_BUILD_SERVER=ON \
+	-DLLAMA_BUILD_UI=OFF \
+	-DLLAMA_USE_PREBUILT_UI=OFF \
+	-DGGML_CCACHE=ON \
+	-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+	-DCMAKE_INSTALL_RPATH='$$ORIGIN;$$ORIGIN/../lib;/opt/rocm/core-10.2/lib'
+
+UD_ROCM10_FLAGS := \
+	$(COMMON_FLAGS) \
+	-DGGML_HIP=ON \
+	-DGGML_HIP_ROCWMMA_FATTN=ON \
+	-DGGML_HIP_NO_VMM=ON \
+	-DGGML_HIP_MMQ_MFMA=ON \
+	-DGGML_VULKAN=OFF \
+	-DGGML_CUDA=OFF \
+	-DGGML_MUSA=OFF \
+	-DGPU_TARGETS=$(GPU_TARGETS) \
+	-DAMDGPU_TARGETS=$(GPU_TARGETS) \
+	-DCMAKE_HIP_ARCHITECTURES=$(GPU_TARGETS) \
+	-DCMAKE_HIP_COMPILER=$(ROCM10_PATH)/bin/amdclang \
+	-DCMAKE_HIP_PLATFORM=amd \
+	-DCMAKE_PREFIX_PATH=$(ROCM10_PATH) \
+	-DCMAKE_C_COMPILER=$(ROCM10_PATH)/bin/amdclang \
+	-DCMAKE_CXX_COMPILER=$(ROCM10_PATH)/bin/amdclang++
+
+UD_VULKAN_FLAGS := \
+	$(COMMON_FLAGS) \
+	-DGGML_VULKAN=ON \
+	-DGGML_HIP=OFF \
+	-DGGML_CUDA=OFF \
+	-DGGML_MUSA=OFF
+
+.DEFAULT_GOAL := help
+
+.PHONY: help ud ud-both ud-rocm10 ud-vulkan ud-clean ud-rebuild ud-verify ud-info
+
+help:
+	@echo "UD llama.cpp build commands"
+	@echo "make ud          build ROCm 10.2 + Vulkan"
+	@echo "make ud-rocm10   build ROCm 10.2"
+	@echo "make ud-vulkan   build Vulkan"
+	@echo "make ud-both     alias for ud"
+	@echo "make ud-info     show configuration"
+	@echo "make ud-clean    remove UD build dirs"
+	@echo "make ud-rebuild  clean + build both"
+	@echo "make ud-verify   locate llama-server binaries"
+	@echo "Variables: GPU_TARGETS=$(GPU_TARGETS) ROCM10_PATH=$(ROCM10_PATH) BUILD_TYPE=$(BUILD_TYPE) JOBS=$(JOBS)"
+
+ud: ud-rocm10 ud-vulkan
+
+ud-both: ud
+
+ud-rocm10:
+	HIP_PATH="$(ROCM10_PATH)" ROCM_PATH="$(ROCM10_PATH)" \
+	cmake -S . -B "$(UD_ROCM10_BUILD)" $(UD_ROCM10_FLAGS)
+	cmake --build "$(UD_ROCM10_BUILD)" --parallel "$(JOBS)"
+
+ud-vulkan:
+	cmake -S . -B "$(UD_VULKAN_BUILD)" $(UD_VULKAN_FLAGS)
+	cmake --build "$(UD_VULKAN_BUILD)" --parallel "$(JOBS)"
+
+ud-info:
+	@echo "GPU target       : $(GPU_TARGETS)"
+	@echo "ROCm 10.2 path   : $(ROCM10_PATH)"
+	@echo "ROCm build       : $(UD_ROCM10_BUILD)"
+	@echo "Vulkan build     : $(UD_VULKAN_BUILD)"
+	@echo "Build type       : $(BUILD_TYPE)"
+	@echo "Jobs             : $(JOBS)"
+
+ud-clean:
+	rm -rf "$(UD_ROCM10_BUILD)" "$(UD_VULKAN_BUILD)"
+
+ud-rebuild:
+	$(MAKE) ud-clean
+	$(MAKE) ud
+
+ud-verify:
+	@echo "ROCm 10.2 llama-server:"
+	@find "$(UD_ROCM10_BUILD)" -type f -name 'llama-server*' -exec file {} \; 2>/dev/null || true
+	@echo "Vulkan llama-server:"
+	@find "$(UD_VULKAN_BUILD)" -type f -name 'llama-server*' -exec file {} \; 2>/dev/null || true

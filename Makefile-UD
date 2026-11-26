@@ -56,7 +56,7 @@ UD_VULKAN_FLAGS := \
 
 .DEFAULT_GOAL := help
 
-.PHONY: help ud ud-both ud-rocm10 ud-vulkan ud-clean ud-rebuild ud-verify ud-info
+.PHONY: help show ud ud-both ud-rocm10 ud-vulkan ud-clean ud-rebuild ud-verify ud-info
 
 help:
 	@echo "UD llama.cpp build commands"
@@ -69,6 +69,8 @@ help:
 	@echo "make ud-rebuild  clean + build both"
 	@echo "make ud-verify   locate llama-server binaries"
 	@echo "Variables: GPU_TARGETS=$(GPU_TARGETS) ROCM10_PATH=$(ROCM10_PATH) BUILD_TYPE=$(BUILD_TYPE) JOBS=$(JOBS)"
+
+show: help
 
 ud: ud-rocm10 ud-vulkan
 

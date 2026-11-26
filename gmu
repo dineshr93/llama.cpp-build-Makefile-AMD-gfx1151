@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
 # Copy Makefile-UD into Makefile in the current directory.
 set -euo pipefail
-url="https://raw.githubusercontent.com/dineshr93/llama.cpp-build-Makefile-AMD-gfx1151/refs/heads/main/Makefile-UD"
+url="https://raw.githubusercontent.com/dineshr93/llama.cpp-build-Makefile-AMD-gfx1151/refs/heads/main/Makefile-UD?cb=$(date +%s)"
 wget -q -O Makefile "$url"
